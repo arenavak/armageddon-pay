@@ -176,6 +176,7 @@ func (a *App) verifyTronado(body []byte, sig string) bool {
 
 type cryptoInvoice struct {
 	ID       string `json:"id"`
+	Chain    string `json:"chain"`
 	Asset    string `json:"asset"`
 	Amount   string `json:"amount_asset"`
 	Received string `json:"amount_received"`
@@ -239,7 +240,9 @@ func (a *App) startGateway(p *Payment) error {
 	due := p.Due()
 	info := map[string]any{}
 	gw := ""
-	ref := fmt.Sprintf("armpay-%d-%d", p.ID, p.Part)
+	// The random payment id, not the row number: a gateway gives back the old order for
+	// a reference it has seen, and another copy of this database repeats row numbers.
+	ref := fmt.Sprintf("armpay-%s-%d", p.PID, p.Part)
 	switch {
 	case p.Method == "card":
 		c, err := a.store.Card(p.CardID)
@@ -296,6 +299,10 @@ func (a *App) startGateway(p *Payment) error {
 		}
 		if inv.ID == "" || inv.Address == "" {
 			return errors.New("crypto gateway returned an incomplete invoice")
+		}
+		// never show a customer an address or amount that belongs to something else
+		if n, err := strconv.ParseFloat(inv.Amount, 64); err != nil || math.Abs(n-float64(due)/100) > float64(due)/100*0.03+0.01 || inv.Chain != "" && inv.Chain != p.Network || inv.Status != "" && inv.Status != "pending" {
+			return fmt.Errorf("crypto gateway returned a different invoice (%s %s on %s, %s)", inv.Amount, inv.Asset, inv.Chain, inv.Status)
 		}
 		gw = "crypto:" + inv.ID
 		info = map[string]any{"type": "crypto", "network": p.Network, "network_name": cryptoNets[p.Network], "asset": inv.Asset, "amount": inv.Amount, "address": inv.Address}

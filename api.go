@@ -189,6 +189,7 @@ func (w *Web) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/payments/{id}/receipt", w.api(w.apiReceipt))
 	mux.HandleFunc("POST /api/v1/payments/{id}/check", w.api(w.apiCheck))
 	mux.HandleFunc("POST /api/v1/payments/{id}/cancel", w.api(w.apiCancel))
+	mux.HandleFunc("POST /api/v1/payments/{id}/refund", w.api(w.apiRefund))
 	mux.HandleFunc("POST /api/v1/payments/{id}/simulate", w.api(w.apiSimulate))
 	mux.HandleFunc("/api/", func(rw http.ResponseWriter, r *http.Request) {
 		apiFail(rw, &APIError{404, "not_found", "no such endpoint: " + r.Method + " " + r.URL.Path})
@@ -224,6 +225,13 @@ func (w *Web) apiMethods(rw http.ResponseWriter, r *http.Request, pr *Project) {
 			continue
 		}
 		x := map[string]any{"method": m, "name": methodName(m), "pay_currency": payCurrency(m), "fee_percent": pms[m].FeePct, "available": true}
+		lo, hi := a.limits(pms[m], m)
+		if lo > 0 {
+			x["min"] = decStr(lo, payCurrency(m))
+		}
+		if hi > 0 {
+			x["max"] = decStr(hi, payCurrency(m))
+		}
 		if m == "crypto" {
 			nets := []map[string]string{}
 			for _, c := range a.cryptoChains() {
@@ -464,6 +472,36 @@ func (w *Web) apiCancel(rw http.ResponseWriter, r *http.Request, pr *Project) {
 		return
 	}
 	if err := w.app.Cancel(p.ID, "API"); err != nil {
+		apiFail(rw, toAPIError(err))
+		return
+	}
+	w.reply(rw, p.ID, pr)
+}
+
+// apiRefund records money the project gave back. It moves no money.
+func (w *Web) apiRefund(rw http.ResponseWriter, r *http.Request, pr *Project) {
+	p := w.find(rw, r, pr)
+	if p == nil {
+		return
+	}
+	var b struct {
+		Amount json.RawMessage `json:"amount"` // in pay_currency
+		Note   string          `json:"note"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 8192)).Decode(&b); err != nil {
+		apiFail(rw, bad("bad_json", "send {\"amount\":\"10000\",\"note\":\"why\"}"))
+		return
+	}
+	amt, err := parseDec(strings.Trim(string(b.Amount), `"`), p.PayCurrency)
+	if err != nil || amt <= 0 {
+		apiFail(rw, bad("bad_amount", "amount must be above zero, in %s", p.PayCurrency))
+		return
+	}
+	if len(b.Note) > 1000 {
+		apiFail(rw, bad("too_long", "note is longer than 1000 bytes"))
+		return
+	}
+	if err := w.app.Refund(p.ID, amt, b.Note, "API"); err != nil {
 		apiFail(rw, toAPIError(err))
 		return
 	}

@@ -100,8 +100,14 @@ func (w *world) outside(rw http.ResponseWriter, r *http.Request) {
 		out(w.atlas[strings.TrimPrefix(p, "/atlas/orders/")])
 	case p == "/crypto/api/invoices" && r.Method == "POST":
 		w.creates++
+		for _, old := range w.crypto { // the real gateway answers a known key with the old invoice
+			if old["key"] == in["idempotency_key"] {
+				out(old)
+				return
+			}
+		}
 		id := fmt.Sprintf("inv%d", len(w.crypto))
-		w.crypto[id] = map[string]any{"id": id, "asset": "USDT", "amount_asset": fmt.Sprintf("%.2f", in["amount_usd"]), "amount_received": "0", "deposit_address": "T" + id, "status": "pending"}
+		w.crypto[id] = map[string]any{"id": id, "key": in["idempotency_key"], "chain": in["chain"], "asset": "USDT", "amount_asset": fmt.Sprintf("%.2f", in["amount_usd"]), "amount_received": "0", "deposit_address": "T" + id, "status": "pending"}
 		out(w.crypto[id])
 	case strings.HasPrefix(p, "/crypto/api/invoices/"):
 		out(w.crypto[strings.TrimPrefix(p, "/crypto/api/invoices/")])
@@ -460,6 +466,51 @@ func TestCardDifferentAmountAndRest(t *testing.T) {
 	w.want(w.get(p["id"]), "status", "refunded")
 	if w.a.Refund(id, 1, "", "x") == nil {
 		t.Error("refunded twice")
+	}
+}
+
+func TestRefundByProjectAndLimits(t *testing.T) {
+	w := newWorld(t)
+	_ = w.a.store.Set("atlas_min", "35000")
+	_ = w.a.store.Set("atlas_max", "3500000")
+	for _, x := range w.call("GET", "/api/v1/methods", nil, 200)["methods"].([]any) {
+		m := x.(map[string]any)
+		if m["method"] == "atlas" && (m["min"] != "35000" || m["max"] != "3500000") || m["method"] == "card" && m["max"] != nil {
+			t.Fatalf("limits %v", m)
+		}
+	}
+	p := w.pay("card", "100000", "IRT")
+	u := fmt.Sprintf("/api/v1/payments/%v/refund", p["id"])
+	w.want(w.call("POST", u, map[string]any{"amount": 1000}, 409)["error"].(map[string]any), "code", "not_possible")
+	if err := w.a.Approve(w.db(p["id"]).ID, 0, "Admin"); err != nil {
+		t.Fatal(err)
+	}
+	w.call("POST", u, map[string]any{"amount": "-5"}, 400)
+	w.want(w.call("POST", u, map[string]any{"amount": "40000", "note": "x"}, 200), "refunded", "40000")
+	w.call("POST", u, map[string]any{"amount": "70000"}, 409)
+	w.want(w.call("POST", u, map[string]any{"amount": 60000}, 200), "status", "refunded")
+	w.waitHook("payment.refunded")
+}
+
+// A second copy of the service repeats row numbers. Its gateway orders must not be
+// mistaken for ours, and an invoice that does not fit is never shown.
+func TestInvoiceOfAnotherCopy(t *testing.T) {
+	w := newWorld(t)
+	w.mu.Lock()
+	w.crypto["old"] = map[string]any{"id": "old", "key": "armpay-1-0", "chain": "bsc", "asset": "USDT", "amount_asset": "5", "amount_received": "0", "deposit_address": "0xOLD", "status": "pending"}
+	w.mu.Unlock()
+	body := map[string]any{"amount": "2.00", "currency": "USD", "method": "crypto", "network": "ton"}
+	p := w.call("POST", "/api/v1/payments", body, 201)
+	if in := p["instructions"].(map[string]any); in["address"] == "0xOLD" || in["amount"] != "2.00" {
+		t.Fatalf("instructions %v", in)
+	}
+	q := w.db(p["id"])
+	w.mu.Lock() // the gateway answers with something else
+	w.crypto["old"]["key"] = fmt.Sprintf("armpay-%s-1", q.PID)
+	w.mu.Unlock()
+	q.Part = 1
+	if err := w.a.startGateway(q); err == nil {
+		t.Fatal("a different invoice was accepted")
 	}
 }
 

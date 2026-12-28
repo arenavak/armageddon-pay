@@ -106,6 +106,20 @@ type Quote struct {
 	USD         int64
 }
 
+// limits of one payment, in the method's own currency (0 = none).
+func (a *App) limits(pm ProjMethod, method string) (lo, hi int64) {
+	lo, hi = pm.Min, pm.Max
+	if method == "atlas" {
+		if g := a.store.GetInt("atlas_min"); g > lo {
+			lo = g
+		}
+		if g := a.store.GetInt("atlas_max"); g > 0 && (hi == 0 || g < hi) {
+			hi = g
+		}
+	}
+	return lo, hi
+}
+
 func (a *App) quote(pr *Project, amount int64, cur, method string) (*Quote, *APIError) {
 	if !has(allMethods, method) {
 		return nil, bad("unknown_method", "method must be one of %s", strings.Join(allMethods, ", "))
@@ -137,15 +151,7 @@ func (a *App) quote(pr *Project, amount int64, cur, method string) (*Quote, *API
 	if pm.FeePct > 0 {
 		q.Fee = total - base
 	}
-	lo, hi := pm.Min, pm.Max
-	if method == "atlas" {
-		if g := a.store.GetInt("atlas_min"); g > lo {
-			lo = g
-		}
-		if g := a.store.GetInt("atlas_max"); g > 0 && (hi == 0 || g < hi) {
-			hi = g
-		}
-	}
+	lo, hi := a.limits(pm, method)
 	if total <= 0 || total < lo {
 		return nil, bad("amount_too_small", "the minimum for %s is %s", methodName(method), fmtMoney(max(lo, 1), q.PayCurrency))
 	}
