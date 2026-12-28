@@ -1,0 +1,14 @@
+# data and secrets
+/data/
+/cert/
+*.db
+*.db-*
+*.pem
+*.key
+.env
+# build output
+/.out/
+/.cache/
+/armpay
+# own additions that stay on your machine
+/private_*.go

@@ -1,0 +1,40 @@
+{{define "layout"}}<!doctype html>
+<html lang="{{look.Lang}}" dir="{{look.Dir}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Title}} | {{look.Brand}}</title><link rel="icon" href="/static/icon.svg"><link rel="stylesheet" href="/static/app.css?v={{ver}}"><script src="/static/app.js?v={{ver}}" defer></script><style>{{theme}}</style></head><body>
+{{if eq .Page "login"}}{{template "content" .}}{{else}}
+<div class="shell"><aside class="side"><a class="brand" href="/">{{look.Brand}}</a><button class="menu" type="button" aria-expanded="false">Menu{{if .Waiting}} ({{.Waiting}}){{end}}</button>
+<nav aria-label="Main">
+{{$p := .Page}}
+<a href="/" {{if eq $p "overview"}}aria-current="page"{{end}}>Overview{{if .Waiting}}<span class="badge">{{.Waiting}}</span>{{end}}</a>
+<a href="/payments" {{if or (eq $p "payments") (eq $p "payment")}}aria-current="page"{{end}}>Payments</a>
+<a href="/reports" {{if eq $p "reports"}}aria-current="page"{{end}}>Reports</a>
+<span class="gap"></span>
+<a href="/projects" {{if or (eq $p "projects") (eq $p "project")}}aria-current="page"{{end}}>Projects</a>
+<a href="/cards" {{if eq $p "cards"}}aria-current="page"{{end}}>Cards</a>
+<a href="/methods" {{if eq $p "methods"}}aria-current="page"{{end}}>Methods and rates</a>
+<span class="gap"></span>
+<a href="/callbacks" {{if eq $p "callbacks"}}aria-current="page"{{end}}>Callbacks</a>
+<a href="/log" {{if eq $p "log"}}aria-current="page"{{end}}>Activity log</a>
+<a href="/settings" {{if eq $p "settings"}}aria-current="page"{{end}}>Settings</a>
+<a href="/customize" {{if eq $p "customize"}}aria-current="page"{{end}}>Customize</a>
+<a href="/guide" {{if eq $p "guide"}}aria-current="page"{{end}}>API guide</a>
+</nav>
+<form method="post" action="/logout"><button class="plain">Sign out</button></form></aside>
+<main>{{if .Flash}}<div class="flash {{if .FlashErr}}err{{end}}" role="status">{{.Flash}}</div>{{end}}{{template "content" .}}</main></div>{{end}}
+</body></html>{{end}}
+
+{{define "status"}}<span class="tag {{.Status}}">{{status .Status}}</span>{{if .Test}} <span class="tag test">Test</span>{{end}}{{end}}
+
+{{define "who"}}{{if .CustName}}{{.CustName}}{{else if .CustID}}{{.CustID}}{{else if .CustTG}}{{.CustTG}}{{else}}<span class="soft">Not given</span>{{end}}{{end}}
+
+{{define "paytable"}}<div class="scroll"><table><thead><tr><th>Payment</th><th>Project</th><th>Customer</th><th>Method</th><th class="right">Amount</th><th>Status</th><th>Created</th></tr></thead><tbody>
+{{range .}}<tr class="go"><td><a class="main" href="/payment?id={{.ID}}">{{if .Ref}}Order {{.Ref}}{{else}}{{.PID}}{{end}}</a></td><td>{{.Project}}</td><td>{{template "who" .Payment}}</td><td>{{method .Method}}</td>
+<td class="right nowrap">{{cur .PayAmount .PayCurrency}}</td><td class="nowrap">{{template "status" .Payment}}</td><td class="nowrap">{{dt .CreatedAt}}</td></tr>{{end}}</tbody></table></div>{{end}}
+
+{{define "chart"}}<div class="legend">{{range .Methods}}<span><i class="c-{{.}}"></i>{{method .}}</span>{{end}}</div>
+<div class="chart"><svg viewBox="0 0 960 220" role="group" aria-label="Money received per day in dollars, by method">
+{{range .Ticks}}<line class="grid" x1="52" x2="960" y1="{{printf "%.1f" .Y}}" y2="{{printf "%.1f" .Y}}"/><text x="44" y="{{printf "%.1f" .Y}}" dy="4" text-anchor="end">{{.Label}}</text>{{end}}
+{{range .Cols}}<g class="col" tabindex="0" data-tip="{{.Day}}&#10;{{usd .USD}} from {{.Count}} payment{{if ne .Count 1}}s{{end}}{{range .Segs}}&#10;{{method .Method}}: {{usd .USD}}{{end}}"><rect class="hit" x="{{printf "%.1f" .X}}" y="8" width="{{printf "%.1f" .W}}" height="188"/>
+{{range .Segs}}{{if .Path}}<path class="c-{{.Method}}" {{.Path}}/>{{else}}<rect class="c-{{.Method}}" x="{{printf "%.1f" .X}}" y="{{printf "%.1f" .Y}}" width="{{printf "%.1f" .W}}" height="{{printf "%.1f" .H}}"/>{{end}}{{end}}</g>{{if .Label}}<text x="{{printf "%.1f" .X}}" y="214" dx="14" text-anchor="middle">{{.Label}}</text>{{end}}{{end}}
+</svg><div class="tip" hidden></div></div>
+<details class="small"><summary>Show as a table</summary><div class="scroll"><table><thead><tr><th>Day</th><th class="right">Payments</th><th class="right">Total</th><th>By method</th></tr></thead><tbody>{{range .Cols}}{{if .USD}}<tr><td>{{.Day}}</td><td class="right">{{.Count}}</td><td class="right">{{usd .USD}}</td><td>{{range $i, $s := .Segs}}{{if $i}}, {{end}}{{method .Method}} {{usd .USD}}{{end}}</td></tr>{{end}}{{end}}</tbody></table></div></details>{{end}}

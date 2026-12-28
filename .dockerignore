@@ -1,0 +1,8 @@
+.git
+.cache
+.out
+deploy
+data
+cert
+*.md
+*.db*

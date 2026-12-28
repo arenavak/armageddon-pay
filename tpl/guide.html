@@ -1,0 +1,60 @@
+{{define "content"}}{{$b := .D.Base}}<div class="top"><h1>API guide</h1></div><div class="stack">
+<section class="sheet"><h2>1. Connect</h2><p>Create a project, copy its token, and send it with every call. Begin with a test project: all methods work, nothing is real.</p><pre>curl {{$b}}/api/v1/methods?amount=5&amp;currency=USD \
+  -H "Authorization: Bearer ap_…"</pre><p>The answer lists the methods this project may offer and what the customer would pay with each.</p></section>
+<section class="sheet"><h2>2. Start a payment</h2><pre>curl -X POST {{$b}}/api/v1/payments \
+  -H "Authorization: Bearer ap_…" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: order-1042" \
+  -d '{
+    "amount": "5.00", "currency": "USD",
+    "method": "card",
+    "order_id": "1042", "description": "One month",
+    "customer": {"id": "77", "name": "Customer", "telegram_id": 123456789},
+    "metadata": {"plan": 3}
+  }'</pre>
+<div class="scroll"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody>
+<tr><td>amount, currency</td><td>The price. Send the amount as text to keep it exact. Currencies: {{.D.Currencies}}. IRT is Toman, IRR is Rial.</td></tr>
+<tr><td>method</td><td>atlas, card, crypto or tronado</td></tr>
+<tr><td>network</td><td>Crypto only: tron (default), ton or bsc</td></tr>
+<tr><td>customer.telegram_id</td><td>Required for atlas</td></tr>
+<tr><td>expires_in</td><td>Optional, minutes. Otherwise the project's own setting is used.</td></tr>
+<tr><td>callback_url</td><td>Optional, on the same host as the project's callback address</td></tr>
+<tr><td>Idempotency-Key</td><td>Repeat a call with the same key and you get the same payment, never a second one</td></tr></tbody></table></div>
+<p>Show the customer <code>pay_amount</code> and what is in <code>instructions</code>:</p>
+<div class="scroll"><table><thead><tr><th>instructions.type</th><th>What to show</th></tr></thead><tbody><tr><td>card</td><td>card_number, card_holder, bank. Then collect a receipt.</td></tr><tr><td>atlaspay</td><td>card_number and card_holder, or a button to link. Confirms by itself.</td></tr><tr><td>crypto</td><td>amount, asset, network_name and address. Confirms by itself.</td></tr><tr><td>link</td><td>A button to link. Confirms by itself.</td></tr></tbody></table></div></section>
+<section class="sheet"><h2>3. Send the receipt (card only)</h2><pre>curl -X POST {{$b}}/api/v1/payments/pay_…/receipt \
+  -H "Authorization: Bearer ap_…" -F file=@receipt.jpg -F note="sent from Mellat"</pre><p>jpg, png, webp or pdf, up to 10 MB. JSON with <code>file_base64</code> works too. The admin approves it in Telegram or in this panel.</p></section>
+<section class="sheet"><h2>4. Hear the result</h2><p>Each change is posted to the project's callback address. Answer with any 2xx code within 15 seconds. The same message can arrive twice, so use the payment <code>id</code> to deliver only once.</p>
+<pre>{"id": "evt_…", "event": "payment.paid", "created_at": 1798480000,
+ "payment": {"id": "pay_…", "order_id": "1042", "status": "paid", "amount": "5.00", "currency": "USD",
+             "pay_amount": "1470000", "pay_currency": "IRT", "received": "1470000", "metadata": {"plan": 3}, …}}</pre>
+<div class="scroll"><table><thead><tr><th>Event</th><th>What it means for the project</th></tr></thead><tbody><tr><td>payment.paid</td><td>Deliver the order</td></tr><tr><td>payment.review</td><td>A receipt is waiting for the admin</td></tr><tr><td>payment.attention</td><td>The amount is wrong or late, the admin decides</td></tr><tr><td>payment.partial</td><td>Ask the customer for <code>remaining</code> using the new instructions</td></tr><tr><td>payment.rejected</td><td>Tell the customer, with <code>reason</code> if there is one</td></tr><tr><td>payment.expired, payment.cancelled</td><td>Close the order. A late payment can still turn into paid.</td></tr><tr><td>payment.refunded</td><td>A refund was recorded, see <code>refunded</code></td></tr></tbody></table></div>
+<h3 style="margin-top:1rem">Check that it really came from here</h3><p>The signature is HMAC-SHA256 of the timestamp, a dot and the raw body, using the project's signing secret.</p>
+<pre># Python
+import hmac, hashlib, time
+def genuine(secret, headers, raw_body: bytes):
+    ts = headers["{{$.D.Hook}}-Timestamp"]
+    mine = hmac.new(secret.encode(), ts.encode() + b"." + raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(mine, headers["{{$.D.Hook}}-Signature"]) and abs(time.time() - int(ts)) &lt; 600</pre>
+<pre>// Node.js
+const crypto = require('crypto');
+function genuine(secret, headers, rawBody) {
+  const ts = headers['x-armpay-timestamp'];
+  const mine = crypto.createHmac('sha256', secret).update(ts + '.').update(rawBody).digest();
+  const sent = Buffer.from(headers['x-armpay-signature'], 'hex');
+  return sent.length === mine.length &amp;&amp; crypto.timingSafeEqual(mine, sent) &amp;&amp; Math.abs(Date.now() / 1000 - ts) &lt; 600;
+}</pre></section>
+<section class="sheet"><h2>5. Read balances</h2><p>First tick “May read balances” on the project's page. The calls only read, they can never move money.</p><pre>curl {{$b}}/api/v1/balances/card/1 -H "Authorization: Bearer ap_…"
+
+{"method": "card", "source": "recorded", "stale": false, "updated_at": 1798480000, "error": "",
+ "wallet": {"id": "1", "asset": "IRT", "amount": "300000", "usd": "1.02", "last4": "1234", "bank": "Example Bank", "holder": "…",
+            "received": "300000", "refunded": "0", "corrections": "0", "confirmed_at": 0, "enabled": true}}</pre>
+<div class="scroll"><table><thead><tr><th>Call</th><th>Answer</th></tr></thead><tbody>
+<tr><td class="nowrap">/api/v1/balances</td><td>Every method, plus total_usd and total_toman. <code>complete</code> is false when something could not be read.</td></tr>
+<tr><td class="nowrap">/api/v1/balances/atlas</td><td>AtlasPay, in TRX, live</td></tr><tr><td class="nowrap">/api/v1/balances/tronado</td><td>The TRX wallet Tronado pays into, live from the blockchain</td></tr>
+<tr><td class="nowrap">/api/v1/balances/crypto</td><td>All deposit addresses added up per network, live from the blockchain. One of them: /crypto/tron-usdt, tron-trx, ton-usdt, ton-ton, bsc-usdt or bsc-bnb.</td></tr>
+<tr><td class="nowrap">/api/v1/balances/card</td><td>Every card. One card: /card/{id}, the id is in this list.</td></tr></tbody></table></div>
+<p>Cards have <code>source: recorded</code>: banks offer no way to read a balance, so it is the money that arrived, minus refunds, plus what the admin corrected in the panel. <code>confirmed_at</code> says when that was last compared with the bank, 0 means never.</p>
+<p>An <code>amount</code> of null means unknown, never zero. <code>stale: true</code> means the last known number is shown. Answers are up to a minute old, crypto up to ten minutes; add <code>?fresh=1</code> to ask again now, at most 6 times a minute.</p></section>
+<section class="sheet"><h2>All calls</h2><div class="scroll"><table><thead><tr><th>Call</th><th>Use</th></tr></thead><tbody>
+<tr><td class="nowrap">GET /api/v1/project</td><td>The project this token belongs to</td></tr><tr><td class="nowrap">GET /api/v1/methods</td><td>Available methods, with prices when amount and currency are given</td></tr><tr><td class="nowrap">GET /api/v1/rates</td><td>What one dollar costs in each currency</td></tr><tr><td class="nowrap">GET /api/v1/balances</td><td>Balances of all methods, or /balances/{method} and /balances/{method}/{id}</td></tr><tr><td class="nowrap">POST /api/v1/payments</td><td>Start a payment</td></tr><tr><td class="nowrap">GET /api/v1/payments</td><td>List, filter by order_id, status, customer_id, before, limit</td></tr><tr><td class="nowrap">GET /api/v1/payments/{id}</td><td>One payment</td></tr><tr><td class="nowrap">POST /api/v1/payments/{id}/receipt</td><td>Send a card receipt</td></tr><tr><td class="nowrap">POST /api/v1/payments/{id}/check</td><td>Ask the gateway right now, for an “I have paid” button</td></tr><tr><td class="nowrap">POST /api/v1/payments/{id}/cancel</td><td>Cancel an open payment</td></tr><tr><td class="nowrap">POST /api/v1/payments/{id}/simulate</td><td>Test projects only: {"result":"paid"}, {"result":"paid","amount":"1000"} or {"result":"expired"}</td></tr></tbody></table></div>
+<p>Errors look like <code>{"error":{"code":"amount_too_small","message":"…"}}</code>. The code never changes, the message is for people. At most 300 calls a minute.</p></section></div>{{end}}

@@ -1,0 +1,15 @@
+services:
+  pay:
+    build: .
+    container_name: armageddon-pay
+    restart: unless-stopped
+    init: true
+    mem_limit: 300m
+    ports:
+      - "2098:8095"
+    environment:
+      ARMPAY_CERT: /cert/fullchain.pem   # leave both out to speak plain HTTP (only behind a proxy)
+      ARMPAY_KEY: /cert/privkey.pem
+    volumes:
+      - ./data:/data
+      - ./cert:/cert:ro
