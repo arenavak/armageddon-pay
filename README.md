@@ -103,3 +103,7 @@ go test ./...
 ```
 
 All gateways, Telegram and the blockchains are simulated. No test touches real money.
+
+## License
+
+[MIT](LICENSE)
